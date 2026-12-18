@@ -259,19 +259,47 @@ function think(message) {
   return "I hear you. Tell me more. I'm still growing, and I want to understand what you mean.";
 }
 
-function sendMessage(text) {
+
+async function sendMessage(text) {
   text = text.trim();
   if (!text) return;
+
   addMessage("user", text);
   input.value = "";
   setStatus("Thinking...");
-  const reply = think(text);
-  setTimeout(() => {
+
+  try {
+    const response = await fetch(
+      "https://rowan-ai.mm8dpk45cr.workers.dev",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          message: text
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Rowan couldn't respond.");
+    }
+
+    const reply = data.reply;
     addMessage("rowan", reply);
     speak(reply);
     if (!speaking) setStatus("Ready when you are.");
-  }, 450);
+
+  } catch (error) {
+    addMessage("rowan", "I'm having trouble connecting to my AI brain. Please try again.");
+    setStatus("Connection error.");
+    console.error(error);
+  }
 }
+
 
 $("sendButton").addEventListener("click", () => sendMessage(input.value));
 input.addEventListener("keydown", e => {
