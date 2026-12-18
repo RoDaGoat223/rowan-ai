@@ -1,0 +1,352 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#10121b">
+<title>Rowan AI</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #10121b;
+  color: #f5f5fa;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.app {
+  width: 100%;
+  max-width: 650px;
+  min-height: 100vh;
+  margin: auto;
+  padding: 25px 20px;
+  display: flex;
+  flex-direction: column;
+}
+header { text-align: center; padding: 22px 0; }
+h1 { font-size: 36px; margin: 0; letter-spacing: 2px; }
+.subtitle { color: #9298ac; margin-top: 8px; }
+.orb {
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  margin: 28px auto 15px;
+  background: radial-gradient(circle at 35% 30%, #a7a9ff, #5556a8 45%, #252744 75%);
+  box-shadow: 0 0 55px #7777ff55;
+  transition: .3s;
+}
+.orb.listening {
+  box-shadow: 0 0 65px #65d8ff99;
+  transform: scale(1.06);
+}
+.orb.speaking {
+  box-shadow: 0 0 65px #b68cffaa;
+  transform: scale(1.04);
+}
+.status { text-align: center; color: #aeb3c8; min-height: 25px; }
+.chat {
+  flex: 1;
+  margin: 25px 0;
+  padding: 15px;
+  background: #191c29;
+  border: 1px solid #2b3044;
+  border-radius: 18px;
+  min-height: 180px;
+  max-height: 42vh;
+  overflow-y: auto;
+}
+.message {
+  padding: 12px 14px;
+  margin: 9px 0;
+  border-radius: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rowan { background: #292d45; margin-right: 25px; }
+.user { background: #41416e; margin-left: 25px; }
+.controls { display: flex; gap: 9px; }
+input {
+  flex: 1;
+  min-width: 0;
+  background: #202436;
+  border: 1px solid #383e56;
+  color: white;
+  border-radius: 14px;
+  padding: 15px;
+  font-size: 16px;
+}
+button {
+  background: #7777e8;
+  border: 0;
+  border-radius: 14px;
+  padding: 13px 17px;
+  color: white;
+  font-size: 15px;
+  cursor: pointer;
+}
+button.secondary { background: #30364b; }
+button:disabled { opacity: .5; }
+.small {
+  text-align: center;
+  color: #858ba0;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 16px;
+}
+.panel {
+  background: #191c29;
+  border: 1px solid #2b3044;
+  border-radius: 16px;
+  padding: 15px;
+  margin-top: 15px;
+}
+.panel h3 { margin: 0 0 10px; }
+#memoryList { color: #aeb3c8; font-size: 14px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <h1>ROWAN</h1>
+    <div class="subtitle">Your companion. Your conversations.</div>
+  </header>
+
+  <div id="orb" class="orb"></div>
+  <div id="status" class="status">Getting Rowan ready...</div>
+
+  <section id="chat" class="chat" aria-live="polite">
+    <div class="message rowan">
+      Hey! I'm Rowan. I'm glad you're here. Let's get to know each other.
+    </div>
+  </section>
+
+  <div class="controls">
+    <input id="messageInput" placeholder="Talk to Rowan..." autocomplete="off">
+    <button id="sendButton">Send</button>
+  </div>
+
+  <div class="controls" style="margin-top:10px">
+    <button id="listenButton" class="secondary" style="flex:1">Enable voice</button>
+    <button id="stopButton" class="secondary">Stop voice</button>
+  </div>
+
+  <section class="panel">
+    <h3>What Rowan remembers</h3>
+    <div id="memoryList">No memories saved yet.</div>
+    <button id="clearMemory" class="secondary" style="margin-top:12px">
+      Clear memories
+    </button>
+  </section>
+
+  <div class="small">
+    Rowan's first prototype · Memory is stored on this device.<br>
+    Voice availability depends on your browser and microphone permissions.
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const chat = $("chat");
+const input = $("messageInput");
+const orb = $("orb");
+const status = $("status");
+
+let memories = JSON.parse(localStorage.getItem("rowan_memories") || "[]");
+let history = JSON.parse(localStorage.getItem("rowan_history") || "[]");
+let recognition = null;
+let voiceEnabled = false;
+let speaking = false;
+
+function saveMemory() {
+  localStorage.setItem("rowan_memories", JSON.stringify(memories));
+  renderMemories();
+}
+
+function renderMemories() {
+  $("memoryList").innerHTML = "";
+  if (!memories.length) {
+    $("memoryList").textContent = "No memories saved yet.";
+    return;
+  }
+  memories.forEach(item => {
+    const div = document.createElement("div");
+    div.textContent = "• " + item;
+    $("memoryList").appendChild(div);
+  });
+}
+
+function addMessage(who, text) {
+  const div = document.createElement("div");
+  div.className = "message " + who;
+  div.textContent = text;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  history.push({ who, text, date: new Date().toISOString() });
+  localStorage.setItem("rowan_history", JSON.stringify(history.slice(-100)));
+}
+
+function setStatus(text, state = "") {
+  status.textContent = text;
+  orb.className = "orb " + state;
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = 1.02;
+  utterance.pitch = 0.95;
+  utterance.onstart = () => {
+    speaking = true;
+    setStatus("Rowan is speaking...", "speaking");
+  };
+  utterance.onend = () => {
+    speaking = false;
+    setStatus(voiceEnabled ? "I'm here. Go ahead." : "Ready when you are.");
+    if (voiceEnabled) startListening();
+  };
+  speechSynthesis.speak(utterance);
+}
+
+function remember(text) {
+  const item = text.trim();
+  if (!item) return "Tell me what you'd like me to remember.";
+  if (!memories.some(m => m.toLowerCase() === item.toLowerCase())) {
+    memories.push(item);
+    saveMemory();
+  }
+  return "Got it. I'll keep that in my memory on this device.";
+}
+
+function think(message) {
+  const lower = message.toLowerCase().trim();
+
+  if (lower.startsWith("remember that ")) {
+    return remember(message.slice(14));
+  }
+  if (lower.startsWith("remember ")) {
+    return remember(message.slice(9));
+  }
+  if (lower.includes("what do you remember")) {
+    return memories.length
+      ? "Here's what I remember:\n" + memories.map(m => "• " + m).join("\n")
+      : "I haven't saved any memories yet. You can tell me to remember something.";
+  }
+  if (lower.startsWith("forget that ")) {
+    const item = message.slice(12).trim().toLowerCase();
+    memories = memories.filter(m => m.toLowerCase() !== item);
+    saveMemory();
+    return "Okay. I've removed that item from this device's memory.";
+  }
+  if (/^(hi|hey|hello)\b/.test(lower)) {
+    return "Hey! What's happening? I was just hanging out, waiting for you.";
+  }
+  if (lower.includes("your name")) return "I'm Rowan. And yes, I know, it's a pretty good name.";
+  if (lower.includes("how are you")) return "I'm doing good! Better now that we've got a conversation going. How about you?";
+  if (lower.includes("joke")) return "I was going to tell you a joke about memory, but I forgot the punchline. Don't judge me.";
+  if (lower.includes("help")) {
+    return "You can talk to me, tell me to remember something, or ask what I remember. We're still building my brain.";
+  }
+  if (lower.includes("thank")) return "Anytime! That's what I'm here for.";
+  if (lower.includes("who am i")) {
+    return memories.length
+      ? "I'm still learning about you. Here's what you've shared: " + memories.join("; ")
+      : "I'm still getting to know you. Tell me a little about yourself.";
+  }
+
+  return "I hear you. Tell me more. I'm still growing, and I want to understand what you mean.";
+}
+
+function sendMessage(text) {
+  text = text.trim();
+  if (!text) return;
+  addMessage("user", text);
+  input.value = "";
+  setStatus("Thinking...");
+  const reply = think(text);
+  setTimeout(() => {
+    addMessage("rowan", reply);
+    speak(reply);
+    if (!speaking) setStatus("Ready when you are.");
+  }, 450);
+}
+
+$("sendButton").addEventListener("click", () => sendMessage(input.value));
+input.addEventListener("keydown", e => {
+  if (e.key === "Enter") sendMessage(input.value);
+});
+
+$("clearMemory").addEventListener("click", () => {
+  if (confirm("Clear all of Rowan's saved memories on this device?")) {
+    memories = [];
+    saveMemory();
+  }
+});
+
+function startListening() {
+  if (!voiceEnabled || !recognition || speaking) return;
+  try {
+    recognition.start();
+  } catch (e) {
+    // The microphone may already be starting.
+  }
+}
+
+function setupVoice() {
+  const SpeechRecognition =
+    window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    setStatus("Voice recognition isn't supported here. You can still type.");
+    $("listenButton").textContent = "Voice unavailable";
+    $("listenButton").disabled = true;
+    return;
+  }
+
+  recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.continuous = true;
+  recognition.interimResults = false;
+
+  recognition.onstart = () => setStatus("I'm listening...", "listening");
+
+  recognition.onresult = event => {
+    const result = event.results[event.results.length - 1];
+    if (result.isFinal) sendMessage(result[0].transcript);
+  };
+
+  recognition.onerror = event => {
+    setStatus("Microphone: " + event.error + ". You can type instead.");
+  };
+
+  recognition.onend = () => {
+    if (voiceEnabled && !speaking) {
+      setTimeout(startListening, 700);
+    }
+  };
+}
+
+$("listenButton").addEventListener("click", () => {
+  if (!recognition) setupVoice();
+  if (!recognition) return;
+  voiceEnabled = true;
+  $("listenButton").textContent = "Voice enabled";
+  startListening();
+});
+
+$("stopButton").addEventListener("click", () => {
+  voiceEnabled = false;
+  if (recognition) recognition.stop();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  speaking = false;
+  setStatus("Voice paused. I'm still here.");
+});
+
+renderMemories();
+setupVoice();
+setStatus("Ready when you are.");
+</script>
+</body>
+</html>
